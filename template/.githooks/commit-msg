@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+# Impose Conventional Commits : <type>(<scope>)?: <description>
+# Exemples valides :
+#   feat(auth): ajoute la connexion par e-mail
+#   fix: corrige le crash au démarrage
+#   refactor(core)!: renomme Result.ok en Ok
+
+MSG_FILE="$1"
+FIRST_LINE=$(head -n1 "$MSG_FILE")
+
+TYPES='feat|fix|refactor|perf|test|docs|style|build|ci|chore|revert'
+PATTERN="^($TYPES)(\([a-z0-9_-]+\))?!?: .{1,72}$"
+
+# Commits générés par git (merge, revert, fixup/squash) acceptés tels quels.
+if echo "$FIRST_LINE" | grep -Eq '^(Merge|Revert|fixup!|squash!) '; then
+  exit 0
+fi
+
+if echo "$FIRST_LINE" | grep -Eq "$PATTERN"; then
+  exit 0
+fi
+
+echo "✖ Message de commit non conforme :"
+echo "    $FIRST_LINE"
+echo ""
+echo "  Format attendu : <type>(<scope>): <description>  (72 caractères max)"
+echo "  Types : $(echo "$TYPES" | tr '|' ' ')"
+echo "  Exemple : feat(auth): ajoute la connexion par e-mail"
+exit 1

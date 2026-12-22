@@ -1,0 +1,39 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+coverage/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec_overrides.yaml
+*.g.dart.tmp
+
+# Android : données de session de Kotlin 2 (Gradle)
+**/android/.kotlin/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets — ne jamais committer
+*.env
+.env*
+# Le modèle de configuration, sans secret, est versionné.
+!.env.example
+**/android/key.properties
+**/android/app/*.jks
+**/ios/Runner/GoogleService-Info.plist
+**/android/app/google-services.json
+
+# FVM (le .fvmrc est versionné, le SDK local non)
+.fvm/

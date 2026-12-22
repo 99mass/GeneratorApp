@@ -1,0 +1,21 @@
+name: __app___network
+description: Client HTTP partagé (Dio) qui convertit les erreurs en Failure.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+resolution: workspace
+
+dependencies:
+  dio: ^5.9.0
+  __app___core:
+    path: ../__app___core
+
+dev_dependencies:
+  coverage: ^1.11.0
+  mocktail: ^1.0.4
+  __app___lints:
+    path: ../../__app___lints
+  test: ^1.25.0

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Manifeste de confidentialité de l'app (exigé par App Store Connect).
+  Flutter et les plugins déclarent leurs propres API dans leur bundle. Un code
+  natif de l'app (ou un framework sans manifeste) qui utilise une API « à
+  raison requise » (horodatage des fichiers, espace disque, UserDefaults…)
+  déclare sa raison ici : sinon Apple envoie un ITMS-91053.
+  Les données collectées (étiquettes « App Privacy ») se déclarent dans App
+  Store Connect.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array/>
+</dict>
+</plist>

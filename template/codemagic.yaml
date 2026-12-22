@@ -1,0 +1,360 @@
+# Codemagic : l'app signée, envoyée sur TestFlight (iOS) ou sur la piste
+# interne du Play Store (Android).
+# Lancé à la main (« Start new build »), jamais sur un push.
+# Mise en place et utilisation : docs/publication-ios.md et
+# docs/publication-android.md.
+
+# Ce que les deux workflows partagent.
+definitions:
+  inputs: &inputs
+    api:
+      description: API visée par l'app (le .env embarqué)
+      type: choice
+      options:
+        - prod
+        - staging
+        - dev
+      default: prod
+  scripts:
+    # Le .env embarqué, écrit depuis le modèle versionné pour l'API choisie.
+    - &configuration
+      name: Configuration de l'app (.env, sans secret)
+      script: |
+        #!/usr/bin/env bash
+        set -eo pipefail
+        API="${{ inputs.api }}"
+        case "$API" in
+          prod) APP_ENV=prod; API_BASE_URL=__API_PROD__ ;;
+          staging) APP_ENV=staging; API_BASE_URL=__API_STAGING__ ;;
+          dev) APP_ENV=dev; API_BASE_URL=__API_DEV__ ;;
+          *) echo "ERREUR : API '$API' inconnue (prod, staging ou dev)"; exit 1 ;;
+        esac
+        cp "$APP_DIR/.env.example" "$APP_DIR/.env"
+        sed -i.bak \
+          -e "s|^APP_ENV=.*|APP_ENV=$APP_ENV|" \
+          -e "s|^API_BASE_URL=.*|API_BASE_URL=$API_BASE_URL|" \
+          "$APP_DIR/.env"
+        rm -f "$APP_DIR/.env.bak"
+        test "$(grep -c "^APP_ENV=$APP_ENV$" "$APP_DIR/.env")" = 1
+        test "$(grep -c "^API_BASE_URL=$API_BASE_URL$" "$APP_DIR/.env")" = 1
+        # Aucun secret dans ce fichier : on peut l'afficher.
+        grep -E '^[A-Z_]+=' "$APP_DIR/.env"
+    # Le Flutter de Codemagic doit être celui du projet.
+    - &flutter_aligne
+      name: Flutter aligné sur .fvmrc
+      script: |
+        #!/usr/bin/env bash
+        set -eo pipefail
+        flutter --version
+        FLUTTER_ATTENDU=$(python3 -c 'import json; print(json.load(open(".fvmrc"))["flutter"])')
+        FLUTTER_ICI=$(flutter --version --machine | python3 -c 'import json, sys; print(json.load(sys.stdin)["frameworkVersion"])')
+        if [ "$FLUTTER_ICI" != "$FLUTTER_ATTENDU" ]; then
+          echo "ERREUR : Flutter $FLUTTER_ICI, .fvmrc demande $FLUTTER_ATTENDU : aligner 'flutter:' dans codemagic.yaml"
+          exit 1
+        fi
+    - &dependances
+      name: Dépendances
+      script: |
+        #!/usr/bin/env bash
+        set -eo pipefail
+        # À la racine : le workspace pub résout tous les packages.
+        flutter pub get
+
+workflows:
+  ios-testflight:
+    name: __DISPLAY_NAME__ - iOS TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    inputs: *inputs
+    labels:
+      - API ${{ inputs.api }}
+    environment:
+      groups:
+        # APP_STORE_CONNECT_PRIVATE_KEY, APP_STORE_CONNECT_KEY_IDENTIFIER,
+        # APP_STORE_CONNECT_ISSUER_ID, CERTIFICATE_PRIVATE_KEY
+        - ios-credentials
+      vars:
+        APP_DIR: apps/__app___app
+        XCODE_PROJECT: apps/__app___app/ios/Runner.xcodeproj
+        BUNDLE_ID: __BUNDLE_ID__
+      # Doit rester aligné avec .fvmrc (vérifié par un script).
+      flutter: __FLUTTER_VERSION__
+      xcode: latest
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+    scripts:
+      - name: Vérifications (accès Apple, app, version et build)
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+
+          MANQUANTES=()
+          for VAR in APP_STORE_CONNECT_PRIVATE_KEY APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID CERTIFICATE_PRIVATE_KEY; do
+            if [ -z "$(printenv "$VAR")" ]; then
+              MANQUANTES+=("$VAR")
+            fi
+          done
+          if [ ${#MANQUANTES[@]} -gt 0 ]; then
+            echo "ERREUR : absentes du groupe 'ios-credentials' (Codemagic > Environment variables) : ${MANQUANTES[*]}"
+            exit 1
+          fi
+
+          xcodebuild -version
+          app-store-connect --version
+
+          # L'app doit exister dans App Store Connect (elle ne se crée pas par
+          # l'API). Elle demande un bundle ID enregistré : il l'est ici s'il
+          # manque, pour qu'on puisse la créer après ce premier échec.
+          BUNDLE_JSON=$(app-store-connect bundle-ids list --bundle-id-identifier "$BUNDLE_ID" --strict-match-identifier --json)
+          if [ "$(printf '%s' "$BUNDLE_JSON" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')" = "0" ]; then
+            echo "Bundle ID $BUNDLE_ID absent de l'équipe Apple : enregistrement"
+            app-store-connect bundle-ids create "$BUNDLE_ID" --name "__DISPLAY_NAME__" --platform IOS
+          fi
+          APP_STORE_APPLE_ID=$(app-store-connect apps list --bundle-id-identifier "$BUNDLE_ID" --strict-match-identifier --json \
+            | python3 -c 'import json, sys; apps = json.load(sys.stdin); print(apps[0]["id"] if apps else "")')
+          if [ -z "$APP_STORE_APPLE_ID" ]; then
+            echo "ERREUR : aucune app $BUNDLE_ID dans App Store Connect."
+            echo "La créer (Apps > + > Nouvelle app, bundle ID $BUNDLE_ID), puis relancer : voir docs/publication-ios.md."
+            exit 1
+          fi
+
+          # Version : celle du pubspec. Build : le plus haut d'App Store Connect,
+          # toutes versions confondues, plus un. Pas de repli silencieux : une
+          # erreur de l'API arrête le build (sinon, un numéro en doublon).
+          APP_VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$APP_DIR/pubspec.yaml")
+          if ! [[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERREUR : version '$APP_VERSION' du pubspec illisible (attendu : X.Y.Z+N)"
+            exit 1
+          fi
+          DERNIER_BUILD=$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" --platform IOS --all-versions | tr -d '[:space:]')
+          DERNIER_BUILD=${DERNIER_BUILD:-0} # aucune build encore envoyée
+          if ! [[ "$DERNIER_BUILD" =~ ^[0-9]+$ ]]; then
+            echo "ERREUR : dernier numéro de build '$DERNIER_BUILD' non entier"
+            exit 1
+          fi
+          BUILD_NUMBER=$((DERNIER_BUILD + 1))
+
+          echo "APP_STORE_APPLE_ID=$APP_STORE_APPLE_ID" >> "$CM_ENV"
+          echo "APP_VERSION=$APP_VERSION" >> "$CM_ENV"
+          echo "APP_BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
+          echo "Construira $BUNDLE_ID (app $APP_STORE_APPLE_ID) version $APP_VERSION ($BUILD_NUMBER)"
+
+      - *flutter_aligne
+      - *configuration
+
+      - name: Signature (certificat de distribution, profil App Store)
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+          keychain initialize
+          # Sans notifications push : le profil n'a pas besoin de la
+          # capability Push Notifications. L'ajouter ici le jour où l'app
+          # en reçoit.
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --platform IOS \
+            --type IOS_APP_STORE \
+            --strict-match-identifier \
+            --certificate-key @env:CERTIFICATE_PRIVATE_KEY \
+            --create
+          keychain add-certificates
+          # Signature manuelle avec ce profil dans Runner.xcodeproj, et
+          # ~/export_options.plist pour flutter build ipa.
+          xcode-project use-profiles --project "$XCODE_PROJECT"
+          /usr/libexec/PlistBuddy -c "Print" "$HOME/export_options.plist"
+
+      - *dependances
+
+      - name: IPA signée
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+          cd "$APP_DIR"
+          # Mêmes options que la release décrite dans apps/__app___app/README.md.
+          flutter build ipa --release \
+            --build-name="$APP_VERSION" \
+            --build-number="$APP_BUILD_NUMBER" \
+            --obfuscate --split-debug-info="build/symbols/$APP_VERSION" \
+            --dart-define=__APP___VERSION="$APP_VERSION" \
+            --export-options-plist="$HOME/export_options.plist"
+          # Les symboles Dart relisent les traces d'erreur de cette build : ils
+          # partent avec les artefacts, à archiver hors du dépôt.
+          ditto -c -k --keepParent "build/symbols/$APP_VERSION" \
+            "build/__appKebab__-symboles-dart-$APP_VERSION-$APP_BUILD_NUMBER.zip"
+
+      - name: Contrôle de l'IPA avant l'envoi
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+          IPAS=("$APP_DIR"/build/ios/ipa/*.ipa)
+          test -f "${IPAS[0]}"
+          DOSSIER=$(mktemp -d)
+          unzip -q "${IPAS[0]}" -d "$DOSSIER"
+          APPS=("$DOSSIER"/Payload/*.app)
+          test -d "${APPS[0]}"
+          codesign -d --entitlements - --xml "${APPS[0]}" > "$DOSSIER/entitlements.plist" 2>/dev/null
+          python3 -c '
+          import os, plistlib, sys
+
+          app_dir, entitlements_path = sys.argv[1:3]
+          info = plistlib.load(open(os.path.join(app_dir, "Info.plist"), "rb"))
+          brut = open(entitlements_path, "rb").read()
+          entitlements = plistlib.loads(brut) if brut.strip() else {}
+          print("IPA : %s %s (%s), SDK %s, iOS minimum %s, get-task-allow %s" % (
+              info.get("CFBundleIdentifier"), info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"),
+              info.get("DTSDKName"), info.get("MinimumOSVersion"), entitlements.get("get-task-allow")))
+          erreurs = []
+          if info.get("CFBundleIdentifier") != os.environ["BUNDLE_ID"]:
+              erreurs.append("bundle ID différent de %s" % os.environ["BUNDLE_ID"])
+          if info.get("CFBundleShortVersionString") != os.environ["APP_VERSION"]:
+              erreurs.append("version différente de %s" % os.environ["APP_VERSION"])
+          if info.get("CFBundleVersion") != os.environ["APP_BUILD_NUMBER"]:
+              erreurs.append("build différente de %s" % os.environ["APP_BUILD_NUMBER"])
+          if entitlements.get("get-task-allow"):
+              erreurs.append("signée pour le développement (get-task-allow), pas pour l App Store")
+          if not os.path.isfile(os.path.join(app_dir, "PrivacyInfo.xcprivacy")):
+              erreurs.append("PrivacyInfo.xcprivacy absent de l app")
+          if not os.path.isfile(os.path.join(app_dir, "Frameworks", "App.framework", "flutter_assets", ".env")):
+              erreurs.append(".env absent des assets Flutter")
+          if erreurs:
+              sys.exit("ERREUR : " + " ; ".join(erreurs))
+          print("IPA conforme")
+          ' "${APPS[0]}" "$DOSSIER/entitlements.plist"
+
+    artifacts:
+      - apps/__app___app/build/ios/ipa/*.ipa
+      - apps/__app___app/build/__appKebab__-symboles-dart-*.zip
+      - apps/__app___app/build/ios/archive/Runner.xcarchive/dSYMs/*.dSYM
+
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        # Testeurs internes seulement : ils reçoivent la build après son
+        # traitement par Apple, sans Beta App Review.
+        submit_to_testflight: false
+        submit_to_app_store: false
+
+  android-play:
+    name: __DISPLAY_NAME__ - Android Play (piste interne)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    inputs: *inputs
+    labels:
+      - API ${{ inputs.api }}
+    environment:
+      # La clé d'upload, importée dans Codemagic (Team settings > Code
+      # signing identities > Android keystores) sous cette référence.
+      android_signing:
+        - __appKebab__-upload
+      groups:
+        # GCLOUD_SERVICE_ACCOUNT_CREDENTIALS : le JSON du compte de service
+        # qui publie dans la Play Console.
+        - google-play
+      vars:
+        APP_DIR: apps/__app___app
+        PACKAGE_NAME: __BUNDLE_ID__
+      # Doit rester aligné avec .fvmrc (vérifié par un script).
+      flutter: __FLUTTER_VERSION__
+      java: 17
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+        - $HOME/.gradle/caches
+    scripts:
+      - name: Vérifications (accès Play, version et build)
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+
+          MANQUANTES=()
+          for VAR in GCLOUD_SERVICE_ACCOUNT_CREDENTIALS CM_KEYSTORE_PATH CM_KEYSTORE_PASSWORD CM_KEY_ALIAS CM_KEY_PASSWORD; do
+            if [ -z "$(printenv "$VAR")" ]; then
+              MANQUANTES+=("$VAR")
+            fi
+          done
+          if [ ${#MANQUANTES[@]} -gt 0 ]; then
+            echo "ERREUR : absentes (groupe 'google-play' ou keystore '__appKebab__-upload') : ${MANQUANTES[*]}"
+            exit 1
+          fi
+
+          # Version : celle du pubspec. Build : le plus haut de la Play Console,
+          # toutes pistes confondues, plus un. La première AAB s'envoie à la
+          # main (la Play Console l'exige) : sans elle, l'API ne répond pas et
+          # le build s'arrête, sans repli silencieux.
+          APP_VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$APP_DIR/pubspec.yaml")
+          if ! [[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERREUR : version '$APP_VERSION' du pubspec illisible (attendu : X.Y.Z+N)"
+            exit 1
+          fi
+          DERNIER_BUILD=$(google-play get-latest-build-number --package-name "$PACKAGE_NAME" | tr -d '[:space:]')
+          if ! [[ "$DERNIER_BUILD" =~ ^[0-9]+$ ]]; then
+            echo "ERREUR : dernier numéro de build '$DERNIER_BUILD' illisible."
+            echo "La première AAB s'envoie à la main dans la Play Console : voir docs/publication-android.md."
+            exit 1
+          fi
+          BUILD_NUMBER=$((DERNIER_BUILD + 1))
+
+          echo "APP_VERSION=$APP_VERSION" >> "$CM_ENV"
+          echo "APP_BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
+          echo "Construira $PACKAGE_NAME version $APP_VERSION ($BUILD_NUMBER)"
+
+      - *flutter_aligne
+      - *configuration
+
+      - name: Signature (clé d'upload)
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+          # key.properties, lu par android/app/build.gradle.kts. Il reste sur
+          # la machine de build : il n'entre jamais dans le dépôt.
+          cat > "$APP_DIR/android/key.properties" <<EOF
+          storeFile=$CM_KEYSTORE_PATH
+          storePassword=$CM_KEYSTORE_PASSWORD
+          keyAlias=$CM_KEY_ALIAS
+          keyPassword=$CM_KEY_PASSWORD
+          EOF
+
+      - *dependances
+
+      - name: AAB signée
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+          cd "$APP_DIR"
+          # Mêmes options que la release décrite dans apps/__app___app/README.md.
+          flutter build appbundle --release -P __appCamel__StoreRelease=true \
+            --build-name="$APP_VERSION" \
+            --build-number="$APP_BUILD_NUMBER" \
+            --obfuscate --split-debug-info="build/symbols/$APP_VERSION" \
+            --dart-define=__APP___VERSION="$APP_VERSION"
+          ditto -c -k --keepParent "build/symbols/$APP_VERSION" \
+            "build/__appKebab__-symboles-dart-$APP_VERSION-$APP_BUILD_NUMBER.zip"
+
+      - name: Contrôle de l'AAB avant l'envoi
+        script: |
+          #!/usr/bin/env bash
+          set -eo pipefail
+          AAB="$APP_DIR/build/app/outputs/bundle/release/app-release.aab"
+          test -f "$AAB"
+          CERTIFICAT=$(keytool -printcert -jarfile "$AAB")
+          echo "$CERTIFICAT" | head -5
+          if echo "$CERTIFICAT" | grep -q "CN=Android Debug"; then
+            echo "ERREUR : AAB signée avec la clé debug, refusée par le Play Store"
+            exit 1
+          fi
+          echo "AAB conforme"
+
+    artifacts:
+      - apps/__app___app/build/app/outputs/bundle/release/*.aab
+      - apps/__app___app/build/__appKebab__-symboles-dart-*.zip
+      - apps/__app___app/build/app/outputs/mapping/release/mapping.txt
+
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        # Brouillon : la publication sur la piste interne se confirme dans la
+        # Play Console. Passer à false une fois le parcours rodé.
+        submit_as_draft: true

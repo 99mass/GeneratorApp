@@ -1,0 +1,40 @@
+#!/usr/bin/env sh
+# Hook pre-commit __DISPLAY_NAME__ : format + analyse + architecture sur le code indexé.
+# Installé par `melos run setup`. Contournement (urgence uniquement) : --no-verify
+set -e
+
+# Les clients git graphiques (VS Code…) n'héritent pas forcément du PATH du
+# terminal : on impose le SDK épinglé du projet quand il est installé.
+if [ -x .fvm/flutter_sdk/bin/dart ]; then
+  PATH="$PWD/.fvm/flutter_sdk/bin:$PATH"
+  export PATH
+fi
+
+STAGED_DART=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.dart$' || true)
+STAGED_PUBSPEC=$(git diff --cached --name-only --diff-filter=ACMR | grep -E 'pubspec\.yaml$|analysis_options\.yaml$' || true)
+
+if [ -z "$STAGED_DART" ] && [ -z "$STAGED_PUBSPEC" ]; then
+  exit 0
+fi
+
+if [ -n "$STAGED_DART" ]; then
+  echo "▶ Format…"
+  # shellcheck disable=SC2086
+  if ! dart format --output=none --set-exit-if-changed $STAGED_DART; then
+    echo "✖ Fichiers non formatés. Lance : melos run format  puis ré-indexe."
+    exit 1
+  fi
+
+  echo "▶ Analyse statique…"
+  if ! flutter analyze --fatal-infos --fatal-warnings; then
+    echo "✖ L'analyse statique a échoué. Corrige les points ci-dessus (ou : melos run fix)."
+    exit 1
+  fi
+fi
+
+echo "▶ Règles d'architecture…"
+if ! dart run __app___tooling:architecture_check; then
+  exit 1
+fi
+
+echo "✔ pre-commit OK"

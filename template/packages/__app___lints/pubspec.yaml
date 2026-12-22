@@ -1,0 +1,12 @@
+name: __app___lints
+description: Règles d'analyse statique partagées par tous les packages et l'app __DISPLAY_NAME__.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+resolution: workspace
+
+dependencies:
+  very_good_analysis: ^11.0.0

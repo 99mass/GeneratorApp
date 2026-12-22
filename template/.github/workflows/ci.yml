@@ -1,0 +1,162 @@
+name: CI
+
+# Tests à chaque push, sur toutes les branches : leur résultat est déjà connu à
+# l'ouverture de la PR et reste attaché à son dernier commit.
+on:
+  push:
+    branches: ["**"]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Doit rester aligné avec .fvmrc
+  FLUTTER_VERSION: "__FLUTTER_VERSION__"
+  MELOS_VERSION: "__MELOS_VERSION__"
+
+jobs:
+  # 1. Normes de code : format, lint, règles d'architecture.
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configuration de l'app (.env, sans secret)
+        run: cp apps/__app___app/.env.example apps/__app___app/.env
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Installer Melos
+        run: dart pub global activate melos ${{ env.MELOS_VERSION }}
+
+      - name: Bootstrap
+        run: melos bootstrap
+
+      - name: Format
+        run: melos run format:check
+
+      - name: Analyse statique
+        run: melos run analyze
+
+      - name: Règles d'architecture
+        run: melos run check:architecture
+
+  # 2. Tests unitaires / widgets + seuil de couverture. Sur une branche de
+  #    feature, les packages changés depuis develop et ceux qui en dépendent
+  #    (tools/ci/tester_touches.sh) ; sur develop et main, tous.
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TOUS: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Tout l'historique : la base commune avec develop.
+          fetch-depth: 0
+
+      - name: Configuration de l'app (.env, sans secret)
+        run: cp apps/__app___app/.env.example apps/__app___app/.env
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Installer Melos
+        run: dart pub global activate melos ${{ env.MELOS_VERSION }}
+
+      - name: Bootstrap
+        run: melos bootstrap
+
+      - name: Tests
+        run: |
+          if [ "$TOUS" = true ]; then melos run test; else melos run test:touches; fi
+
+      - name: Seuil de couverture
+        run: |
+          if [ "$TOUS" = true ]; then melos run coverage:check; else melos run coverage:check:touches; fi
+
+      - name: Publier les rapports de couverture
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: "**/coverage/lcov.info"
+          if-no-files-found: ignore
+
+  # 3. Construire l'app, sans signature ni publication : ce qui ne compile
+  #    plus côté natif (Gradle, Xcode, plugins) se voit avant la release.
+  #    La version passée à Dart est celle du pubspec (__APP___VERSION, voir
+  #    apps/__app___app/README.md).
+  build-android:
+    name: build-android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configuration de l'app (.env, sans secret)
+        run: cp apps/__app___app/.env.example apps/__app___app/.env
+
+      # AGP 9 et Gradle 9 demandent Java 17 ou plus (build.gradle.kts : 17).
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Dépendances
+        run: flutter pub get
+
+      - name: APK de debug
+        working-directory: apps/__app___app
+        run: |
+          VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          flutter build apk --debug --dart-define=__APP___VERSION="$VERSION"
+
+  build-ios:
+    name: build-ios
+    # connectivity_plus utilise le SDK iOS 26 : Xcode 26 au moins (README).
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configuration de l'app (.env, sans secret)
+        run: cp apps/__app___app/.env.example apps/__app___app/.env
+
+      - name: Version de Xcode
+        run: xcodebuild -version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Dépendances
+        run: flutter pub get
+
+      - name: App iOS sans signature
+        working-directory: apps/__app___app
+        run: |
+          VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          flutter build ios --no-codesign --dart-define=__APP___VERSION="$VERSION"

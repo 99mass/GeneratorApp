@@ -1,0 +1,30 @@
+name: __app___auth_presentation
+description: Feature Auth — couche presentation (Riverpod + écrans). Réutilisable par toutes les apps.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+resolution: workspace
+
+dependencies:
+  equatable: ^3.0.0
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.5.0
+  material_ui: ^1.1.1
+  __app___auth_domain:
+    path: ../__app___auth_domain
+  __app___core:
+    path: ../../../core/__app___core
+  __app___design_system:
+    path: ../../../core/__app___design_system
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  mocktail: ^1.0.4
+  __app___lints:
+    path: ../../../__app___lints

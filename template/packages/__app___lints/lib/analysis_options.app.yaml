@@ -1,0 +1,7 @@
+# Variante pour les applications (apps/*) : même règles que les packages,
+# sauf la documentation obligatoire des API publiques (une app n'expose pas d'API).
+include: analysis_options.yaml
+
+linter:
+  rules:
+    public_member_api_docs: false

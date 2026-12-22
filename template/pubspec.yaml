@@ -1,0 +1,119 @@
+name: __app___workspace
+description: Monorepo mobile __DISPLAY_NAME__ (Flutter + Melos + pub workspaces).
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+# Chaque package DOIT être listé ici (vérifié par `melos run check:architecture`).
+workspace:
+  - apps/__app___app
+  - packages/__app___lints
+  - packages/core/__app___core
+  - packages/core/__app___design_system
+  - packages/core/__app___network
+  - packages/features/auth/__app___auth_data
+  - packages/features/auth/__app___auth_domain
+  - packages/features/auth/__app___auth_presentation
+  - tools/__app___tooling
+
+dev_dependencies:
+  melos: __MELOS_VERSION__
+  __app___tooling:
+    path: tools/__app___tooling
+
+melos:
+  repository: __REPO_URL__
+
+  scripts:
+    # ---------- Mise en place ----------
+    setup:
+      description: Installe les hooks git et crée le .env de l'app (à lancer une fois après le clone).
+      run: >-
+        git config core.hooksPath .githooks && chmod +x .githooks/* &&
+        (test -f apps/__app___app/.env || cp apps/__app___app/.env.example apps/__app___app/.env)
+
+    # ---------- Format ----------
+    format:
+      description: Formate tout le code Dart du monorepo.
+      run: dart format .
+
+    format:check:
+      description: Échoue si un fichier n'est pas formaté (utilisé en CI).
+      run: dart format --output=none --set-exit-if-changed .
+
+    # ---------- Analyse statique ----------
+    analyze:
+      description: Analyse statique de tout le workspace ; infos et warnings bloquants.
+      run: flutter analyze --fatal-infos --fatal-warnings
+
+    fix:
+      description: Applique les corrections automatiques du linter.
+      run: dart fix --apply
+
+    # ---------- Règles d'architecture ----------
+    check:architecture:
+      description: Vérifie les dépendances entre couches, la config lint, la présence de tests.
+      run: dart run __app___tooling:architecture_check
+
+    # ---------- Tests ----------
+    test:dart:
+      description: Tests des packages Dart purs, avec couverture.
+      exec:
+        command: dart run coverage:test_with_coverage
+        failFast: true
+      packageFilters:
+        flutter: false
+        dirExists: test
+
+    test:flutter:
+      description: Tests des packages Flutter, avec couverture.
+      exec:
+        command: flutter test --coverage --test-randomize-ordering-seed random
+        # Un package à la fois : Flutter n'exécute qu'une commande à la fois au
+        # démarrage, et les autres écrivent sinon un message d'attente sur stderr.
+        concurrency: 1
+        failFast: true
+      packageFilters:
+        flutter: true
+        dirExists: test
+
+    test:
+      description: Lance tous les tests (Dart puis Flutter).
+      run: melos run test:dart --no-select && melos run test:flutter --no-select
+
+    coverage:check:
+      description: Échoue si un package passe sous le seuil de couverture.
+      run: dart run __app___tooling:coverage_gate --min=80 --exclude=__app___app
+
+    # ---------- Une branche de feature : les packages touchés ----------
+    test:touches:
+      description: >-
+        Tests des packages changés depuis develop et de ceux qui en dépendent ;
+        tous si la configuration commune change (CI d'une branche).
+      run: tools/ci/tester_touches.sh test
+
+    coverage:check:touches:
+      description: Seuil de couverture sur les packages de test:touches.
+      run: tools/ci/tester_touches.sh couverture
+
+    # ---------- Agrégat : exactement ce que la CI exécute ----------
+    ci:
+      description: Pipeline qualité complet en local (identique à la CI).
+      run: >-
+        melos run format:check &&
+        melos run analyze &&
+        melos run check:architecture &&
+        melos run test &&
+        melos run coverage:check
+
+    ci:touches:
+      description: >-
+        La CI d'une branche en local : qualité complète, puis les tests des
+        packages touchés depuis develop.
+      run: >-
+        melos run format:check &&
+        melos run analyze &&
+        melos run check:architecture &&
+        melos run test:touches &&
+        melos run coverage:check:touches

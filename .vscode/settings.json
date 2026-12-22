@@ -1,0 +1,8 @@
+{
+  // Le template contient des jetons (__app__…) : ce n'est pas du Dart
+  // compilable tel quel. On ne l'analyse pas.
+  "dart.analysisExcludedFolders": ["template"],
+  "files.associations": {
+    "*.dart": "dart"
+  }
+}

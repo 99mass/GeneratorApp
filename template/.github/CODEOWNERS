@@ -1,0 +1,11 @@
+# Remplacer <ORG>/<EQUIPE> par vos vrais handles GitHub, puis décommenter.
+# Les fichiers qui définissent les règles du projet exigent l'accord du tech lead.
+#
+# *                                   <ORG>/mobile
+# /packages/__app___lints/              <ORG>/mobile-tech-lead
+# /tools/                             <ORG>/mobile-tech-lead
+# /.github/                           <ORG>/mobile-tech-lead
+# /.githooks/                         <ORG>/mobile-tech-lead
+# /pubspec.yaml                       <ORG>/mobile-tech-lead
+# /docs/ARCHITECTURE.md               <ORG>/mobile-tech-lead
+# /packages/core/                     <ORG>/mobile-tech-lead

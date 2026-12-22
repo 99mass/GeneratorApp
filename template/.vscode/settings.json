@@ -1,0 +1,18 @@
+{
+  "dart.flutterSdkPath": ".fvm/versions/__FLUTTER_VERSION__",
+  "editor.formatOnSave": true,
+  "editor.codeActionsOnSave": {
+    "source.fixAll": "explicit",
+    "source.organizeImports": "explicit"
+  },
+  "[dart]": {
+    "editor.rulers": [
+      80
+    ],
+    "editor.defaultFormatter": "Dart-Code.dart-code"
+  },
+  "files.exclude": {
+    "**/.dart_tool": true,
+    "**/build": true
+  }
+}

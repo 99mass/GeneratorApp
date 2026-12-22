@@ -1,0 +1,21 @@
+name: __app___auth_domain
+description: Feature Auth — couche domain (entités, contrats, cas d'usage). Pur Dart.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+resolution: workspace
+
+dependencies:
+  equatable: ^3.0.0
+  __app___core:
+    path: ../../../core/__app___core
+
+dev_dependencies:
+  coverage: ^1.11.0
+  mocktail: ^1.0.4
+  __app___lints:
+    path: ../../../__app___lints
+  test: ^1.25.0

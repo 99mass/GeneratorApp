@@ -1,0 +1,10 @@
+# Modèle de android/key.properties : la clé d'upload de la version release.
+# Copiez-le en key.properties (ignoré par git) et remplacez les valeurs.
+# Ni key.properties ni le keystore n'entrent dans le dépôt.
+# Procédure : apps/__app___app/README.md, « Publier sur le Play Store ».
+
+# Chemin du keystore : absolu, ou relatif au dossier android/.
+storeFile=/chemin/absolu/vers/__appKebab__-upload.jks
+storePassword=A_REMPLACER
+keyAlias=upload
+keyPassword=A_REMPLACER

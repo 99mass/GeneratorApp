@@ -1,0 +1,36 @@
+# Règles communes à TOUS les packages __DISPLAY_NAME__.
+# Base : very_good_analysis (très strict) + règles maison.
+# Toute modification de ce fichier doit être validée par le tech lead (CODEOWNERS).
+include: package:very_good_analysis/analysis_options.yaml
+
+analyzer:
+  exclude:
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "**/*.mocks.dart"
+    - "**/generated/**"
+    - "build/**"
+
+  # Les règles ci-dessous deviennent des ERREURS (bloquantes même sans --fatal-infos).
+  errors:
+    avoid_print: error
+    always_use_package_imports: error
+    implementation_imports: error
+    depend_on_referenced_packages: error
+    unawaited_futures: error
+    use_build_context_synchronously: error
+    invalid_use_of_visible_for_testing_member: error
+    todo: ignore
+
+linter:
+  rules:
+    # Règles additionnelles maison.
+    avoid_print: true
+    cancel_subscriptions: true
+    close_sinks: true
+    discarded_futures: true
+    no_runtimeType_toString: true
+    prefer_final_in_for_each: true
+    prefer_final_locals: true
+    unawaited_futures: true
+    use_build_context_synchronously: true

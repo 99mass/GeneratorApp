@@ -1,0 +1,18 @@
+name: __app___core
+description: Primitives partagées (Result, Failure, UseCase). Pur Dart, sans Flutter.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+resolution: workspace
+
+dependencies:
+  equatable: ^3.0.0
+
+dev_dependencies:
+  coverage: ^1.11.0
+  __app___lints:
+    path: ../../__app___lints
+  test: ^1.25.0

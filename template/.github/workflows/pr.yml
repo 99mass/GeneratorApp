@@ -1,0 +1,52 @@
+name: PR
+
+# Règles propres à la pull request, hors du workflow CI : un job ignoré compte comme
+# réussi pour un contrôle obligatoire, donc ces jobs ne doivent pas exister sur un push.
+# `edited` relance les contrôles quand le titre ou la branche cible de la PR change.
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  # 1. Titre de PR conforme Conventional Commits (devient le message du squash).
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            refactor
+            perf
+            test
+            docs
+            style
+            build
+            ci
+            chore
+            revert
+
+  # 2. Seule develop peut être mergée dans main : branche -> develop -> main.
+  pr-target:
+    name: pr-target
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier la branche source
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          if [ "$BASE" = "main" ] && [ "$HEAD" != "develop" ]; then
+            echo "::error::Une PR vers main doit venir de develop. Change sa branche cible pour develop."
+            exit 1
+          fi
